@@ -182,10 +182,10 @@ const labels={overview:'Overview',clock:'Calendar',characters:'Characters',relat
 function check(key,label,checked,fn,disabled=false){const e=node('input');e.type='checkbox';e.name=key;e.checked=checked;e.disabled=disabled;if(fn)e.addEventListener('change',()=>fn(e.checked));return add(node('label','ss-check'),e,node('span','',label));}
 function allFields(f){return Object.fromEntries([...f.querySelectorAll('input,textarea,select')].map(e=>[e.name,e.type==='checkbox'?e.checked:e.value]));}
 function fullForm(fields,submit,label='Save'){const f=add(node('form'),...fields),b=node('button','ss-primary',label);b.type='submit';f.append(b);f.addEventListener('submit',e=>{e.preventDefault();submit(allFields(f));});return f;}
-function mountStudio(root,transport,{preview=false}={}){
+function mountStudio(root,transport,{preview=false,resolveScope=null}={}){
  let record=null,tab='overview',scope='demo',notice='Loading…',error=false,busy=false,seq=0,request=null,timer=null,profilesList=[],checks=[],filter='',customTab='',lastPending=null;
  root.classList.add('ss');root.setAttribute('aria-label','Story Studio RPG');
- const ask=(type,action)=>{if(busy)return;busy=true;error=false;notice=type==='ss_analyze'?'Analyzing selected reply…':type==='ss_inspect'?'Inspecting prompt…':'Working…';render();request=String(++seq);const id=request;clearTimeout(timer);timer=setTimeout(()=>{if(id===request){busy=false;request=null;error=true;notice='No server response. Refresh to recover.';render();}},120000);try{transport.send({type,scope,requestId:id,action,version:record?.version});}catch(e){busy=false;request=null;error=true;notice=e.message;render();}};
+ const ask=(type,action)=>{const actual=resolveScope?.();if(actual&&actual!==scope){load(actual);return;}if(busy)return;busy=true;error=false;notice=type==='ss_analyze'?'Analyzing selected reply…':type==='ss_inspect'?'Inspecting prompt…':'Working…';render();request=String(++seq);const id=request;clearTimeout(timer);timer=setTimeout(()=>{if(id===request){busy=false;request=null;error=true;notice='No server response. Refresh to recover.';render();}},120000);try{transport.send({type,scope,requestId:id,action,version:record?.version});}catch(e){busy=false;request=null;error=true;notice=e.message;render();}};
  const change=a=>{if(record)ask('ss_change',a);};
  function load(s=scope){if(s!==scope){clearTimeout(timer);scope=s;record=null;busy=false;request=null;tab='overview';filter='';checks=[];lastPending=null;}if(!busy)ask('ss_load');}
  function receive(m){if(!m||m.scope!==scope)return;if(m.requestId!=null&&m.requestId!==request)return;
@@ -198,7 +198,7 @@ function mountStudio(root,transport,{preview=false}={}){
  const unsub=transport.subscribe(receive);
  function openTab(t){tab=t;filter='';render();}
  const action=(t,fn,cls)=>{let b=button(t,fn,cls);b.disabled=busy;return b;};
- const refresh=()=>load(scope);
+ const refresh=()=>load(resolveScope?.()??scope);
  function trackerField(f,v,s){const o={required:false};switch(f.type){case 'character':o.options=[['','Choose character'],...s.rows.characters.map(c=>[c.id,c.name])];break;case 'select':o.options=f.options;break;case 'area':o.area=true;break;case 'time':o.type='time';break;case 'number':o.type='number';o.step='any';break;case 'score':case 'signed':case 'day':o.type='number';o.min=f.type==='signed'?-100:0;o.max=f.type==='day'?100000:100;break;}return field(f.key,f.label,v??defaultField(f),o);}
  function rowEditor(s,k,r={}){const d=def(s,k);return fullForm(d.fields.map(f=>trackerField(f,r[f.key],s)),v=>change({type:'row',collection:k,id:r.id,values:v}),r.id?'Save entry':'Add entry');}
  function displayValue(s,f,v){return f.type==='character'?name(s,v):String(v??'');}
@@ -227,23 +227,41 @@ function mountStudio(root,transport,{preview=false}={}){
  const opts=[['','No Sidecar'],...profilesList.map(x=>[x.id,x.name+(x.model?' · '+x.model:'')])];if(c.connection&&!opts.some(x=>x[0]===c.connection))opts.push([c.connection,'Saved connection · '+c.connection]);
  return add(node('div'),card(node('h2','','Chat configuration'),sub('Each chat has its own story, trackers, gate settings and optional Sidecar. All changes remain stored on your Lumiverse server.'),action('Load connection profiles',()=>ask('ss_profiles')),fullForm([check('enabled','Enable automation for this chat',c.enabled),field('connection','Sidecar profile',c.connection,{options:opts}),field('auto','Automatic analysis',c.auto,{options:[['off','Off — manual only'],['review','Review every reply'],['apply','Auto-apply routine changes; review important changes']]}),field('maxTokens','Max Sidecar output tokens',c.maxTokens,{type:'number',min:256,max:4096}),check('inject','Sync story state to chat macro',c.inject),field('contextLimit','Maximum story macro characters',c.contextLimit,{type:'number',min:1000,max:16000}),node('h3','','Enabled modules'),...Object.entries(MODULES).map(([k,l])=>check(k,l,c.modules[k]))],v=>change({type:'config',enabled:v.enabled,connection:v.connection,auto:v.auto,maxTokens:v.maxTokens,inject:v.inject,contextLimit:v.contextLimit,modules:Object.fromEntries(Object.keys(MODULES).map(k=>[k,v[k]]))}),'Save configuration')),card(node('h2','','Prompt integration'),sub('Add this macro once to a system/preset prompt in Lumiverse. When enabled, the server updates it after tracker changes.'),node('code','','{{getchatvar::story_studio_state}}'),add(node('div','ss-actions'),action('Copy macro',()=>{navigator.clipboard?.writeText('{{getchatvar::story_studio_state}}').catch(()=>{});}),action('Sync now',()=>ask('ss_sync'))),details('Preview injected context',node('pre','ss-scroll',compact(r)))),card(node('h2','','Demo & recovery'),sub('Demo replaces an empty story with sample data. Your other chats are untouched.'),action('Load demo',()=>{if(confirm('Replace current story with demo data?'))change({type:'demo'});}),action('Undo last state edit',()=>change({type:'undo'})),sub('Recent undo checkpoints: '+r.undo.length)));}
  function inspector(r){const d=r.diagnostic,u=r.usage;const out=add(node('div'),card(node('h2','','Token & memory inspector'),grid(metric('Sidecar attempts',u.calls),metric('Usage reported',u.reported),metric('Input tokens',u.input),metric('Output tokens',u.output)),sub('Totals include only usage reported by the provider. Not a monetary cost estimate.'),action('Inspect current prompt (dry run)',()=>ask('ss_inspect'),'ss-primary')));if(d){out.append(card(node('h3','','Last inspection'),sub(d.at+' · '+d.model),metric('Prompt tokens',d.total??'Not reported'),sub('Memory statistics: '+d.memory),sub('World info statistics: '+d.world)));for(const e of d.entries)out.append(card(row(node('h3','',e.name),badge(typeof e.tokens==='number'?e.tokens+' tokens':'Count unavailable')),sub(e.role),node('p','',e.excerpt)));}return out;}
- function render(){root.replaceChildren();const r=record,s=r?.state;root.append(add(node('div','ss-hero'),add(node('div'),node('h1','','Story Studio'),sub(s?.title||'Per-chat RPG engine')),badge(preview?'Preview':scope==='demo'?'Sandbox':'Chat linked')));if(!r){root.append(card(sub(notice),action('Retry',refresh)));return;}
+ function render(){root.replaceChildren();const r=record,s=r?.state;root.append(add(node('div','ss-hero'),add(node('div'),node('h1','','Story Studio'),sub(s?.title||'Per-chat RPG engine')),badge(preview?'Preview':scope==='demo'?'Sandbox':'Chat linked')));if(!preview&&scope==='demo')root.append(card(sub('No saved chat detected. Open a saved chat, then retry. Sandbox data is stored separately.'),action('Detect chat again',refresh)));if(!r){root.append(card(sub(notice),action('Retry',refresh)));return;}
  const allowed=['overview',...Object.keys(MODULES).filter(k=>r.config.modules[k]),'setup'];if(!allowed.includes(tab))tab='overview';const nav=add(node('nav','ss-nav'),...allowed.map(k=>{const b=button(labels[k],()=>openTab(k));b.setAttribute('aria-selected',String(k===tab));return b;}));root.append(nav,node('div','ss-status'+(error?' error':''),notice));if(tab!=='overview'&&(r.pending||r.conflict))root.append(card(action(r.conflict?'Timeline conflict — review':'Pending Sidecar changes — review',()=>openTab('overview'),'ss-primary')));
- const v=tab==='overview'?overview(r):tab==='clock'?clock(s):tab==='gates'?gates(s):tab==='director'?director(s):tab==='custom'?custom(s):tab==='setup'?setup(r):tab==='inspector'?inspector(r):tracker(s,tab);root.append(v);root.append(node('footer','ss-foot','Story Studio v0.2.0 · '+(busy?'Working…':'Local server storage')+' · '+r.version));}
+ const v=tab==='overview'?overview(r):tab==='clock'?clock(s):tab==='gates'?gates(s):tab==='director'?director(s):tab==='custom'?custom(s):tab==='setup'?setup(r):tab==='inspector'?inspector(r):tracker(s,tab);root.append(v);root.append(node('footer','ss-foot','Story Studio v0.2.1 · '+(busy?'Working…':'Local server storage')+' · '+r.version));}
  render();return {load,dispose(){clearTimeout(timer);unsub?.();root.replaceChildren();}};
 }
 
+// A mobile drawer can unmount the composer. The chat route and host state remain authoritative.
+function storyChatId(value){
+ const candidate=typeof value==='string'?value:value?.id??value?.chatId??value?.chat_id??value?.activeChatId??value?.chat?.id;
+ return typeof candidate==='string'&&/^[A-Za-z0-9_-]{1,160}$/.test(candidate)&&!['demo','new','temporary','null','undefined'].includes(candidate)?candidate:null;
+}
+function storyChatScope(ctx,route=globalThis.location){
+ // Lumiverse's /chat/:chatId route is independent of whether the input composer is mounted.
+ for(const path of [route?.pathname,route?.hash]){
+  if(typeof path!=='string')continue;
+  const match=path.match(/(?:^|\/)chat\/([A-Za-z0-9_-]{1,160})(?=\/|\?|#|$)/);
+  if(match){const id=storyChatId(match[1]);if(id)return id;}
+ }
+ try{const id=storyChatId(ctx.state?.get?.('chat.active'));if(id)return id;}catch{}
+ try{const id=storyChatId(ctx.composer?.getState?.()?.chatId);if(id)return id;}catch{}
+ return 'demo';
+}
 export function setup(ctx){
  const removeStyle=ctx.dom.addStyle(SS_STYLE);
  const tab=ctx.ui.registerDrawerTab({id:'story_studio',title:'Story Studio RPG',shortName:'Studio',headerTitle:'Story Studio',description:'Configurable RPG trackers, gates and optional Sidecar analysis',keywords:['rpg','tracker','story','gates','memory']});
- const view=mountStudio(tab.root,{send:m=>ctx.sendToBackend(m),subscribe:h=>ctx.onBackendMessage(h)});
- const getScope=()=>ctx.composer?.getState?.()?.chatId||'demo';
- const refresh=()=>view.load(getScope());
- let lastScope=getScope();
- const stopComposer=ctx.composer?.onChange?.(state=>{const next=state.chatId||'demo';if(next!==lastScope){lastScope=next;view.load(next);}});
- const stopTab=tab.onActivate(refresh);
+ let lastScope=null,disposed=false,view;
+ const refresh=(force=false)=>{if(disposed)return;const next=storyChatScope(ctx);if(force||next!==lastScope){lastScope=next;view.load(next);}};
+ view=mountStudio(tab.root,{send:m=>ctx.sendToBackend(m),subscribe:h=>ctx.onBackendMessage(h)},{resolveScope:()=>storyChatScope(ctx)});
+ const stopComposer=ctx.composer?.onChange?.(()=>refresh());
+ const stopTab=tab.onActivate(()=>refresh(true));
  const action=ctx.ui.registerInputBarAction?.({id:'open_story_studio',label:'Open Story Studio'});
- const stopAction=action?.onClick(()=>{tab.activate();refresh();});
- queueMicrotask(refresh);
- return ()=>{stopComposer?.();stopTab?.();stopAction?.();action?.destroy();view.dispose();tab.destroy();removeStyle();};
+ const stopAction=action?.onClick(()=>{tab.activate();refresh(true);});
+ // SPA navigation may not emit a composer event when the mobile drawer hides the input.
+ // This reads local host state only; it sends a backend request solely on a chat change.
+ const watch=setInterval(()=>refresh(),750);
+ queueMicrotask(()=>refresh(true));
+ return ()=>{disposed=true;clearInterval(watch);stopComposer?.();stopTab?.();stopAction?.();action?.destroy();view.dispose();tab.destroy();removeStyle();};
 }
