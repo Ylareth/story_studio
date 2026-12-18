@@ -192,12 +192,21 @@ async function analyze(uid,s,r,{messageId,manual=false}={}){
  r=diverge(r,source.id,source);
  if(r.conflict||same(r.processed,source)){await persist(uid,s,r);return r;}
  const available=await profiles(uid);
- if(!available.some(x=>x.id===r.config.connection))throw Error('Selected Sidecar connection is unavailable.');
- notifyUser(uid,s,{type:'ss_notice',note:'Sidecar analyzing selected reply…'});
+ const selected=available.find(x=>x.id===r.config.connection);
+ if(!selected)throw Error('Selected Sidecar connection is unavailable.');
+ if(!selected.model.trim()||!selected.provider.trim())throw Error('Selected Sidecar profile has no model or provider. Check the connection in Lumiverse.');
+ const target=selected.name+' · '+selected.model;
+ // Pin both the connection and the model/provider explicitly. Older hosts may
+ // otherwise resolve the missing model against the main/default connection.
+ // Custom endpoints accept an OpenAI-compatible request body with model.
+ const params={temperature:0.15,max_tokens:r.config.maxTokens};
+ if(selected.provider.toLowerCase()==='custom')params.model=selected.model;
+ r.lastNote='';
+ notifyUser(uid,s,{type:'ss_notice',note:'Sidecar analyzing with '+target+'…'});
  r.usage.calls++;r.version++;await persist(uid,s,r);
  let result;
  try{
-  const abort=new AbortController();const timeout=setTimeout(()=>abort.abort(),90000);try{result=await spindle.generate.raw({messages:sidecarMessages(r,msgs.slice(0,msgs.indexOf(latest)+1)),connection_id:r.config.connection,parameters:{temperature:0.15,max_tokens:r.config.maxTokens},reasoning:{source:'off'},signal:abort.signal,userId:uid},uid);}finally{clearTimeout(timeout);}
+  const abort=new AbortController();const timeout=setTimeout(()=>abort.abort(),90000);try{result=await spindle.generate.raw({messages:sidecarMessages(r,msgs.slice(0,msgs.indexOf(latest)+1)),connection_id:selected.id,provider:selected.provider,model:selected.model,parameters:params,reasoning:{source:'off'},signal:abort.signal,userId:uid},uid);}finally{clearTimeout(timeout);}
   recordUsage(r,result);
   const p=parseProposal(extractRaw(result),r.state,r.config);
   const now=[...(await messagesFor(uid,s))].reverse().find(assistantMessage);
@@ -210,8 +219,8 @@ async function analyze(uid,s,r,{messageId,manual=false}={}){
    }
    if(!p.actions.length&&!p.rejected.length){r.processed=source;r.pending=null;r.version++;}
   }
-  await persist(uid,s,r);const note=await syncMacro(uid,s,r);r.lastNote=note||r.lastNote;return r;
- }catch(e){r.lastNote='Sidecar error: '+(e?.message||String(e));await persist(uid,s,r);throw Error(r.lastNote);}
+  const note=await syncMacro(uid,s,r);r.lastNote=r.lastNote||('Sidecar analysis complete · '+target+(note?' · '+note:''));await persist(uid,s,r);return r;
+ }catch(e){r.lastNote='Sidecar error ['+target+']: '+(e?.message||String(e));await persist(uid,s,r);throw Error(r.lastNote);}
 }
 async function inspect(uid,s,r){
  if(s==='demo')throw Error('Open a real chat.');
@@ -262,4 +271,4 @@ if(typeof spindle.on==='function'){
  spindle.on('MESSAGE_EDITED',(p,u)=>handleEvent('edit',p,u));
  spindle.on('MESSAGE_DELETED',(p,u)=>handleEvent('delete',p,u));
 }
-spindle.log.info('Story Studio v0.2 ready');
+spindle.log.info('Story Studio v0.2.2 backend ready');
