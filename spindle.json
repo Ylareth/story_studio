@@ -1,0 +1,12 @@
+{
+ "version":"0.2.0",
+ "name":"Story Studio RPG",
+ "identifier":"story_studio_rpg",
+ "author":"Story Studio",
+ "github":"https://github.com/YOUR-USERNAME/story-studio",
+ "homepage":"https://github.com/YOUR-USERNAME/story-studio",
+ "description":"Per-chat modular RPG state, progression gates, story director and optional Sidecar review.",
+ "permissions":["generation","chat_mutation"],
+ "entry_backend":"dist/backend.js",
+ "entry_frontend":"dist/frontend.js"
+}
