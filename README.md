@@ -1,4 +1,4 @@
-# Story Studio RPG v0.2.0 — öffentliche API, private Chatdaten
+# Story Studio RPG v0.2.3 — öffentliche API, private Chatdaten
 
 Eigenständige Lumiverse-Spindle-Extension für beliebige Rollenspiele. Wildlands wird nicht ersetzt, überschrieben oder deinstalliert. Die Oberfläche ist Englisch und mobil nutzbar. Neue Chats starten leer; Demodaten sind optional.
 
